@@ -1,0 +1,26 @@
+{
+  "name": "dripcoffee",
+  "version": "1.0.0",
+  "private": true,
+  "description": "디스코드 서버 가입 면접 봇",
+  "type": "module",
+  "main": "dist/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "deploy": "node dist/deploy-commands.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "discord.js": "^14.28.1",
+    "dotenv": "^17.4.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}
