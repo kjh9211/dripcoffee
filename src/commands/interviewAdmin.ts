@@ -10,7 +10,13 @@ import {
 import { MAX_QUESTIONS, MAX_QUESTION_LENGTH, type InterviewRepository } from '../db/interviewRepository.js';
 import { buildApplyPanelRow } from '../interactions/apply.js';
 import type { Command } from '../types.js';
-import { canManageInterview, checkAssignableRole, checkSendableChannel } from '../utils/permissions.js';
+import {
+  canManageInterview,
+  canReview,
+  checkAssignableRole,
+  checkSendableChannel,
+  isRoleBelowMember,
+} from '../utils/permissions.js';
 
 type CachedInteraction = ChatInputCommandInteraction<'cached'>;
 
@@ -27,11 +33,15 @@ async function setChannel(interaction: CachedInteraction, repo: InterviewReposit
 }
 
 async function setRole(interaction: CachedInteraction, repo: InterviewRepository): Promise<void> {
+  // 역할 부여 설정이므로 "역할 관리" 권한도 요구해요.
+  if (!canReview(interaction.memberPermissions)) {
+    return replyEphemeral(interaction, '승인 역할을 지정하려면 "역할 관리" 권한도 필요해요.');
+  }
   const role = interaction.options.getRole('역할', true);
   const error = checkAssignableRole(interaction.guild, role);
   if (error) return replyEphemeral(interaction, error);
   // 운영진이 자신보다 높은 역할을 자동 부여되도록 설정하는 권한 상승을 막아요.
-  if (interaction.guild.ownerId !== interaction.user.id && role.comparePositionTo(interaction.member.roles.highest) >= 0) {
+  if (!isRoleBelowMember(interaction.guild, interaction.user.id, interaction.member.roles.highest, role)) {
     return replyEphemeral(interaction, '자신의 최상위 역할보다 낮은 역할만 지정할 수 있어요.');
   }
   repo.setApproveRole(interaction.guildId, role.id);
@@ -41,6 +51,10 @@ async function setRole(interaction: CachedInteraction, repo: InterviewRepository
 async function addQuestion(interaction: CachedInteraction, repo: InterviewRepository): Promise<void> {
   const text = interaction.options.getString('내용', true).trim();
   if (!text) return replyEphemeral(interaction, '질문 내용을 입력해 주세요.');
+  // 모달 라벨 제한은 UTF-16 길이 기준이라 이모지가 섞이면 45자 안이어도 초과할 수 있어요.
+  if (text.length > MAX_QUESTION_LENGTH) {
+    return replyEphemeral(interaction, `질문이 너무 길어요. (이모지는 2자로 계산돼요, 최대 ${MAX_QUESTION_LENGTH}자)`);
+  }
   const result = repo.addQuestion(interaction.guildId, text);
   if (!result.ok) {
     return replyEphemeral(interaction, `질문은 최대 ${MAX_QUESTIONS}개까지 등록할 수 있어요.`);
@@ -152,7 +166,7 @@ export const interviewAdminCommand: Command = {
       return;
     }
     // 서버 설정에서 명령 권한이 바뀌었을 수 있으므로 코드에서도 다시 검증해요.
-    if (!canManageInterview(interaction.member)) {
+    if (!canManageInterview(interaction.memberPermissions)) {
       await replyEphemeral(interaction, '이 명령은 "서버 관리" 권한이 있어야 사용할 수 있어요.');
       return;
     }

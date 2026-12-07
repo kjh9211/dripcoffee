@@ -11,7 +11,7 @@ import {
   type ModalSubmitInteraction,
 } from 'discord.js';
 import type { Application, InterviewRepository } from '../db/interviewRepository.js';
-import { canReview, checkAssignableRole } from '../utils/permissions.js';
+import { canReview, checkAssignableRole, isRoleBelowMember } from '../utils/permissions.js';
 import { buildReviewRow } from './apply.js';
 import {
   APPROVE_PREFIX,
@@ -36,7 +36,7 @@ async function loadPendingApplication(
   repo: InterviewRepository,
   applicationId: number | null,
 ): Promise<Application | null> {
-  if (!canReview(interaction.member)) {
+  if (!canReview(interaction.memberPermissions)) {
     await interaction.reply({ content: '지원서를 심사하려면 "역할 관리" 권한이 필요해요.', flags: MessageFlags.Ephemeral });
     return null;
   }
@@ -47,6 +47,10 @@ async function loadPendingApplication(
   }
   if (application.status !== 'pending') {
     await interaction.reply({ content: '이미 처리된 지원서예요.', flags: MessageFlags.Ephemeral });
+    return null;
+  }
+  if (application.userId === interaction.user.id) {
+    await interaction.reply({ content: '본인의 지원서는 심사할 수 없어요.', flags: MessageFlags.Ephemeral });
     return null;
   }
   return application;
@@ -84,6 +88,15 @@ async function notifyApplicant(guild: Guild, userId: string, content: string): P
   }
 }
 
+/**
+ * 승인 선점 후 후속 처리가 실패했을 때 대기 상태로 되돌려요.
+ * 그 사이 지원자가 새 지원서를 냈다면 되돌릴 수 없으므로 이 지원서를 종료 처리해요.
+ */
+function revertOrClose(repo: InterviewRepository, applicationId: number, message: string): string {
+  if (repo.revertToPending(applicationId, 'approved')) return message;
+  return `${message}\n그 사이 지원자가 새 지원서를 제출해서 이 지원서(#${applicationId})는 종료 처리했어요.`;
+}
+
 export async function handleApproveButton(
   interaction: ButtonInteraction<'cached'>,
   repo: InterviewRepository,
@@ -102,9 +115,17 @@ export async function handleApproveButton(
     });
     return;
   }
+  // 설정 이후 역할 권한·순서가 바뀌었을 수 있으므로 승인 시점에 다시 검증해요.
   const roleError = checkAssignableRole(guild, role);
   if (roleError) {
     await interaction.reply({ content: roleError, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (!isRoleBelowMember(guild, interaction.user.id, interaction.member.roles.highest, role)) {
+    await interaction.reply({
+      content: '승인 역할이 본인의 최상위 역할보다 높거나 같아서 승인할 수 없어요.',
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
 
@@ -118,17 +139,19 @@ export async function handleApproveButton(
 
   const member = await guild.members.fetch(application.userId).catch(() => null);
   if (!member) {
-    repo.revertToPending(application.id, 'approved');
-    await interaction.editReply('지원자가 서버에 없어서 승인할 수 없어요. 필요하면 거절 처리해 주세요.');
+    await interaction.editReply(
+      revertOrClose(repo, application.id, '지원자가 서버에 없어서 승인할 수 없어요. 필요하면 거절 처리해 주세요.'),
+    );
     return;
   }
 
   try {
     await member.roles.add(role, `가입 면접 승인 #${application.id} (심사자: ${interaction.user.tag})`);
   } catch (error) {
-    repo.revertToPending(application.id, 'approved');
     console.error(`[review] application=${application.id} 역할 부여 실패`, error);
-    await interaction.editReply('역할을 부여하지 못했어요. 봇의 권한과 역할 순서를 확인해 주세요.');
+    await interaction.editReply(
+      revertOrClose(repo, application.id, '역할을 부여하지 못했어요. 봇의 권한과 역할 순서를 확인해 주세요.'),
+    );
     return;
   }
 

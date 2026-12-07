@@ -1,4 +1,12 @@
-import { Client, Events, GatewayIntentBits, MessageFlags, type Interaction } from 'discord.js';
+import {
+  Client,
+  Events,
+  GatewayIntentBits,
+  MessageFlags,
+  type ButtonInteraction,
+  type Interaction,
+  type ModalSubmitInteraction,
+} from 'discord.js';
 import { commands } from './commands/index.js';
 import { loadBotConfig } from './config.js';
 import { openDatabase } from './db/database.js';
@@ -22,6 +30,10 @@ const commandMap = new Map(commands.map((command) => [command.data.name, command
 // 멤버 정보는 상호작용 페이로드와 REST 조회로 얻으므로 특권 인텐트(GuildMembers)는 필요 없어요.
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
+async function replyUnavailable(interaction: ButtonInteraction | ModalSubmitInteraction): Promise<void> {
+  await interaction.reply({ content: '이 버튼은 더 이상 사용할 수 없어요.', flags: MessageFlags.Ephemeral });
+}
+
 async function route(interaction: Interaction): Promise<void> {
   if (interaction.isChatInputCommand()) {
     const command = commandMap.get(interaction.commandName);
@@ -32,17 +44,18 @@ async function route(interaction: Interaction): Promise<void> {
   if (interaction.isButton() && interaction.customId.startsWith(ID_PREFIX)) {
     const { customId } = interaction;
     if (customId === APPLY_BUTTON_ID) return startApplication(interaction, repo);
-    if (!interaction.inCachedGuild()) return;
+    if (!interaction.inCachedGuild()) return replyUnavailable(interaction);
     if (customId.startsWith(APPROVE_PREFIX)) return handleApproveButton(interaction, repo);
     if (customId.startsWith(REJECT_PREFIX)) return handleRejectButton(interaction, repo);
-    return;
+    return replyUnavailable(interaction);
   }
 
   if (interaction.isModalSubmit() && interaction.customId.startsWith(ID_PREFIX)) {
     const { customId } = interaction;
     if (customId === APPLY_MODAL_ID) return handleApplySubmit(interaction, repo);
-    if (!interaction.inCachedGuild()) return;
+    if (!interaction.inCachedGuild()) return replyUnavailable(interaction);
     if (customId.startsWith(REJECT_MODAL_PREFIX)) return handleRejectSubmit(interaction, repo);
+    return replyUnavailable(interaction);
   }
 }
 

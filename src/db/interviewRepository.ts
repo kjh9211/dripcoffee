@@ -132,6 +132,9 @@ export class InterviewRepository {
         `UPDATE applications SET status = ?, reviewer_id = ?, reason = ?, reviewed_at = ?
          WHERE id = ? AND guild_id = ? AND status = 'pending'`,
       ),
+      closeAsFailed: db.prepare<[string, number]>(
+        `UPDATE applications SET status = 'rejected', reason = ? WHERE id = ? AND status = 'approved'`,
+      ),
       revertToPending: db.prepare<[number, ApplicationStatus]>(
         `UPDATE applications SET status = 'pending', reviewer_id = NULL, reason = NULL, reviewed_at = NULL
          WHERE id = ? AND status = ?`,
@@ -225,8 +228,19 @@ export class InterviewRepository {
     return changes === 1;
   }
 
-  /** 후속 처리(역할 부여 등)가 실패했을 때 대기 상태로 되돌려요. */
-  revertToPending(id: number, fromStatus: Exclude<ApplicationStatus, 'pending'>): void {
-    this.stmts.revertToPending.run(id, fromStatus);
+  /**
+   * 후속 처리(역할 부여 등)가 실패했을 때 대기 상태로 되돌려요.
+   * 그 사이 같은 사용자의 새 대기 지원서가 생겨 되돌릴 수 없으면,
+   * 'approved'로 남지 않도록 거절(처리 실패) 상태로 닫고 false를 반환해요.
+   */
+  revertToPending(id: number, fromStatus: Exclude<ApplicationStatus, 'pending'>): boolean {
+    try {
+      this.stmts.revertToPending.run(id, fromStatus);
+      return true;
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error;
+      this.stmts.closeAsFailed.run('처리 실패로 자동 종료 (새 지원서 존재)', id);
+      return false;
+    }
   }
 }
